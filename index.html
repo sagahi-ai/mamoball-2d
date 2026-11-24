@@ -3,15 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Mamoball 2D - Firebase Online</title>
-    <!-- PeerJS для P2P матчей -->
+    <title>Mamoball 2D - Stable Multiplayer</title>
     <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
-    <!-- Firebase SDK (Modular) -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-app.js";
-        import { getDatabase, ref, set, get, remove, onValue, push, child } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-database.js";
+        import { getDatabase, ref, set, get, remove } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-database.js";
 
-        // Конфигурация твоего Firebase проекта
         const firebaseConfig = {
             apiKey: "AIzaSyA17f6BWGK8739ollun8uq9gMj000HbMyE",
             authDomain: "mamoball-a0fe2.firebaseapp.com",
@@ -25,9 +22,7 @@
 
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
-
-        // Делаем функции доступными глобально в игре
-        window.FB = { db, ref, set, get, remove, onValue, push, child };
+        window.FB = { db, ref, set, get, remove };
     </script>
     <style>
         * {
@@ -59,7 +54,6 @@
             background: #000;
         }
 
-        /* HUD Header */
         #hud {
             height: 50px;
             background: #1e293b;
@@ -101,7 +95,6 @@
 
         #timer { font-size: 0.85rem; color: #94a3b8; font-weight: normal; }
 
-        /* Canvas Wrapper */
         #canvas-wrapper {
             position: relative;
             flex: 1;
@@ -120,7 +113,6 @@
             object-fit: contain;
         }
 
-        /* Modals & UI */
         .modal {
             position: absolute;
             inset: 0;
@@ -197,7 +189,6 @@
             text-align: center;
         }
 
-        /* Server List UI */
         .server-list-container {
             width: 100%;
             max-width: 360px;
@@ -232,27 +223,6 @@
             cursor: pointer;
         }
 
-        .lobby-list {
-            width: 100%;
-            max-width: 360px;
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 8px;
-            padding: 10px;
-            margin: 10px 0;
-            font-size: 0.85rem;
-            text-align: left;
-        }
-
-        .lobby-player-slot {
-            display: flex;
-            justify-content: space-between;
-            padding: 4px 0;
-            border-bottom: 1px dashed #334155;
-        }
-        .lobby-player-slot:last-child { border-bottom: none; }
-
-        /* Touch Controls for Mobile ONLY */
         #touch-controls {
             position: absolute;
             inset: 0;
@@ -304,7 +274,6 @@
 <body>
 
 <div id="game-container">
-    <!-- HUD -->
     <div id="hud">
         <div class="team-hud">
             <div class="team-color" style="background: #ef4444;"></div>
@@ -324,7 +293,6 @@
         </div>
     </div>
 
-    <!-- Canvas -->
     <div id="canvas-wrapper">
         <canvas id="gameCanvas" width="1000" height="550"></canvas>
 
@@ -339,10 +307,8 @@
         </div>
     </div>
 
-    <!-- Main Menu -->
     <div id="menu-modal" class="modal">
         <h1>MAMOBALL 2D</h1>
-
         <div class="settings-box">
             <div class="setting-row">
                 <span>Формат матча:</span>
@@ -354,15 +320,13 @@
                 </select>
             </div>
         </div>
-
         <div class="btn-group">
-            <button class="btn btn-success" onclick="openServerBrowser()">🌐 Список Серверов (Онлайн)</button>
-            <button class="btn" onclick="openHostModal()">➕ Создать Свой Сервер</button>
-            <button class="btn btn-secondary" onclick="startAIMatch()">🤖 Одиночная игра (против ИИ)</button>
+            <button class="btn btn-success" onclick="openServerBrowser()">🌐 Список Серверов</button>
+            <button class="btn" onclick="openHostModal()">➕ Создать Сервер</button>
+            <button class="btn btn-secondary" onclick="startAIMatch()">🤖 Одиночная игра</button>
         </div>
     </div>
 
-    <!-- Host Server Setup Modal -->
     <div id="host-modal" class="modal hidden">
         <h2>Создание Сервера</h2>
         <div class="settings-box">
@@ -386,39 +350,19 @@
         </div>
     </div>
 
-    <!-- Server Browser Modal -->
     <div id="browser-modal" class="modal hidden">
         <h2>Доступные Серверы</h2>
-        <p id="browser-status" style="font-size: 0.85rem; color: #94a3b8; margin-bottom: 8px;">Поиск серверов в Firebase...</p>
-        
+        <p id="browser-status" style="font-size: 0.85rem; color: #94a3b8; margin-bottom: 8px;">Поиск серверов...</p>
         <div class="server-list-container" id="server-list"></div>
-
         <div class="btn-group">
-            <button class="btn btn-secondary" onclick="refreshServersFirebase()">🔄 Обновить список</button>
+            <button class="btn btn-secondary" onclick="refreshServersFirebase()">🔄 Обновить</button>
             <button class="btn btn-secondary" onclick="closeServerBrowser()">Назад</button>
         </div>
     </div>
 
-    <!-- Waiting Room / Lobby Modal -->
-    <div id="online-modal" class="modal hidden">
-        <h2 id="room-title-display">Комната ожидания</h2>
-        <p id="lobby-status-text" style="font-size:0.85rem; color:#94a3b8;">Ожидание игроков...</p>
-
-        <div id="waiting-room-view" style="width:100%; max-width:360px;">
-            <div class="lobby-list" id="lobby-players-list"></div>
-
-            <p id="timer-container" style="font-size:0.9rem; margin-bottom:10px; display:none;">Старт через: <b id="lobby-timer-count">10</b> сек.</p>
-
-            <div class="btn-group">
-                <button class="btn btn-success" id="start-now-btn" onclick="forceStartMatch()">Начать матч сейчас</button>
-                <button class="btn btn-secondary" onclick="cancelLobby()">Выйти</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Message Overlay -->
-    <div id="message-overlay" class="modal hidden" style="background: rgba(0,0,0,0.6);">
-        <h1 id="message-title" style="font-size: 3rem;">ГОЛ!</h1>
+    <div id="message-overlay" class="modal hidden" style="background: rgba(0,0,0,0.72);">
+        <h1 id="message-title" style="font-size: 2.4rem;">ПАУЗА</h1>
+        <p id="message-subtitle" style="font-size: 1.15rem; color: #cbd5e1; margin-top: 10px;">Ожидание игроков...</p>
     </div>
 </div>
 
@@ -430,12 +374,21 @@
 
     let mode = 'AI'; // 'AI', 'HOST', 'CLIENT'
     let isRunning = false;
+    let isPausedForJoin = false;
+    let pauseTimer = 10;
+    let pauseInterval = null;
+
     let scoreRed = 0, scoreBlue = 0;
     let gameTime = 180;
     let timerInterval = null;
+    let lastNetBroadcast = 0;
 
     let players = [];
-    const ball = { x: FIELD.width / 2, y: FIELD.height / 2, vx: 0, vy: 0, radius: 12, color: '#ffffff', friction: 0.985 };
+    const ball = {
+        x: FIELD.width / 2, y: FIELD.height / 2,
+        targetX: FIELD.width / 2, targetY: FIELD.height / 2,
+        vx: 0, vy: 0, radius: 12, color: '#ffffff', friction: 0.985
+    };
 
     const isMobile = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || window.innerWidth < 768;
     if (isMobile) {
@@ -453,15 +406,12 @@
             const now = audioCtx.currentTime;
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
-
             osc.type = 'sawtooth';
             osc.frequency.setValueAtTime(300, now);
             osc.frequency.exponentialRampToValueAtTime(180, now + 0.4);
             osc.frequency.exponentialRampToValueAtTime(650, now + 1.2);
-
             gain.gain.setValueAtTime(0.3, now);
             gain.gain.exponentialRampToValueAtTime(0.01, now + 1.4);
-
             osc.connect(gain);
             gain.connect(audioCtx.destination);
             osc.start(now);
@@ -470,21 +420,26 @@
     }
 
     let peer = null;
-    let connections = []; 
-    let hostConn = null;  
+    // Каждая запись: { conn, slotIndex }
+    let peerLinks = [];
+    let hostConn = null;
     let myPeerId = '';
-    let lobbyTimer = 10;
-    let lobbyInterval = null;
     let targetTeamSize = 3;
     let serverName = "Игровая комната";
-    let isCountingDown = false;
 
     function initPeerJS(onOpenCallback) {
         if (peer && !peer.destroyed) {
             if (onOpenCallback) onOpenCallback();
             return;
         }
-        peer = new Peer();
+        peer = new Peer({
+            config: {
+                iceServers: [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' }
+                ]
+            }
+        });
 
         peer.on('open', id => {
             myPeerId = id;
@@ -492,27 +447,83 @@
         });
 
         peer.on('connection', conn => {
-            if (mode === 'HOST') {
-                connections.push(conn);
-                setupHostClientLink(conn);
-                updateLobbyUI();
+            if (mode !== 'HOST') return;
 
-                if (!isCountingDown) {
-                    startDynamicCountdown();
-                }
+            const maxSlots = targetTeamSize * 2;
+            const slotIndex = allocateHumanSlot(maxSlots);
+            if (slotIndex === -1) {
+                conn.on('open', () => {
+                    conn.send({ type: 'ROOM_FULL' });
+                    setTimeout(() => conn.close(), 200);
+                });
+                return;
             }
+
+            const link = { conn, slotIndex };
+            peerLinks.push(link);
+            if (players[slotIndex]) {
+                players[slotIndex].isHuman = true;
+            }
+
+            setupHostClientLink(link);
+
+            // При входе любого игрока (даже если не достигнут максимум) — пауза на 10 сек с сохранением счёта
+            triggerJoinPause();
+        });
+    }
+
+    function allocateHumanSlot(maxSlots) {
+        const used = new Set(peerLinks.map(l => l.slotIndex));
+        // Слот 0 всегда за хостом
+        for (let i = 1; i < maxSlots; i++) {
+            if (!used.has(i)) return i;
+        }
+        return -1;
+    }
+
+    function triggerJoinPause() {
+        isRunning = false;
+        isPausedForJoin = true;
+        pauseTimer = 10;
+
+        showOverlay("ПАУЗА", `Вошёл игрок. Возобновление через ${pauseTimer} сек...`);
+        broadcastToClients({
+            type: 'PAUSE_JOIN',
+            timer: pauseTimer,
+            scoreRed,
+            scoreBlue,
+            gameTime
         });
 
-        peer.on('error', (err) => {
-            console.error("PeerJS error:", err);
+        clearInterval(pauseInterval);
+        pauseInterval = setInterval(() => {
+            pauseTimer--;
+            if (pauseTimer <= 0) {
+                clearInterval(pauseInterval);
+                resumeMatchAfterJoin();
+                return;
+            }
+            updateOverlaySubtitle(`Возобновление через ${pauseTimer} сек...`);
+            broadcastToClients({ type: 'PAUSE_UPDATE', timer: pauseTimer });
+        }, 1000);
+    }
+
+    function resumeMatchAfterJoin() {
+        isPausedForJoin = false;
+        hideOverlay();
+        isRunning = true;
+        broadcastToClients({
+            type: 'RESUME_MATCH',
+            scoreRed,
+            scoreBlue,
+            gameTime
         });
     }
 
     function openHostModal() {
         document.getElementById('menu-modal').classList.add('hidden');
         document.getElementById('host-modal').classList.remove('hidden');
-        const mainVal = document.getElementById('main-team-format').value;
-        document.getElementById('team-format').value = mainVal;
+        document.getElementById('team-format').value = document.getElementById('main-team-format').value;
     }
     function closeHostModal() {
         document.getElementById('host-modal').classList.add('hidden');
@@ -528,20 +539,14 @@
         document.getElementById('menu-modal').classList.remove('hidden');
     }
 
-    // --- ФУНКЦИИ FIREBASE ДЛЯ СЕРВЕРОВ ---
     async function registerServerFirebase() {
         if (!window.FB || !myPeerId) return;
         try {
             const serverRef = window.FB.ref(window.FB.db, 'servers/' + myPeerId);
             await window.FB.set(serverRef, {
-                id: myPeerId,
-                name: serverName,
-                teamSize: targetTeamSize,
-                time: Date.now()
+                id: myPeerId, name: serverName, teamSize: targetTeamSize, time: Date.now()
             });
-        } catch (e) {
-            console.error("Firebase register error:", e);
-        }
+        } catch (e) {}
     }
 
     async function removeServerFirebase() {
@@ -553,28 +558,20 @@
     }
 
     async function refreshServersFirebase() {
-        document.getElementById('browser-status').innerText = "Загрузка серверов из Firebase...";
+        document.getElementById('browser-status').innerText = "Поиск серверов...";
         const listEl = document.getElementById('server-list');
         listEl.innerHTML = '';
-
-        if (!window.FB) {
-            document.getElementById('browser-status').innerText = "Firebase еще загружается...";
-            return;
-        }
+        if (!window.FB) return;
 
         try {
-            const dbRef = window.FB.ref(window.FB.db, 'servers');
-            const snapshot = await window.FB.get(dbRef);
-            
+            const snapshot = await window.FB.get(window.FB.ref(window.FB.db, 'servers'));
             if (!snapshot.exists()) {
-                document.getElementById('browser-status').innerText = "Нет активных серверов. Создайте свой!";
+                document.getElementById('browser-status').innerText = "Нет активных серверов.";
                 return;
             }
-
             let count = 0;
-            snapshot.forEach((childSnapshot) => {
-                const srv = childSnapshot.val();
-                // Удаляем серверы, которые не обновлялись больше 30 секунд (мертвые хосты)
+            snapshot.forEach((child) => {
+                const srv = child.val();
                 if (Date.now() - srv.time < 30000) {
                     count++;
                     const item = document.createElement('div');
@@ -583,14 +580,12 @@
                     listEl.appendChild(item);
                 }
             });
-
             document.getElementById('browser-status').innerText = count > 0 ? `Найдено серверов: ${count}` : "Нет активных серверов.";
         } catch (e) {
-            document.getElementById('browser-status').innerText = "Ошибка подключения к Firebase.";
+            document.getElementById('browser-status').innerText = "Ошибка загрузки.";
         }
     }
 
-    // Пинг хоста в Firebase каждые 5 секунд для поддержания статуса «онлайн»
     setInterval(() => {
         if (mode === 'HOST') registerServerFirebase();
     }, 5000);
@@ -598,19 +593,17 @@
     function createRoom() {
         serverName = document.getElementById('server-name-input').value.trim() || "Комната";
         targetTeamSize = parseInt(document.getElementById('team-format').value);
-        
+
         initPeerJS(() => {
             mode = 'HOST';
-            connections = [];
-            isCountingDown = false;
+            peerLinks = [];
             document.getElementById('host-modal').classList.add('hidden');
-            document.getElementById('online-modal').classList.remove('hidden');
-            document.getElementById('room-title-display').innerText = serverName;
-            document.getElementById('timer-container').style.display = 'none';
-            document.getElementById('start-now-btn').classList.remove('hidden');
-            
             registerServerFirebase();
-            updateLobbyUI();
+
+            initTeams(targetTeamSize, targetTeamSize);
+            resetGame();
+            isRunning = true;
+            startTimer();
         });
     }
 
@@ -618,182 +611,122 @@
         mode = 'CLIENT';
         targetTeamSize = tSize;
         serverName = sName;
+        initTeams(tSize, tSize);
         document.getElementById('browser-modal').classList.add('hidden');
-        document.getElementById('online-modal').classList.remove('hidden');
-        document.getElementById('start-now-btn').classList.add('hidden'); 
-        document.getElementById('timer-container').style.display = 'block';
-        document.getElementById('room-title-display').innerText = serverName;
-        document.getElementById('lobby-status-text').innerText = "Подключение к серверу...";
 
         initPeerJS(() => {
-            hostConn = peer.connect(id);
+            hostConn = peer.connect(id, { reliable: true });
 
             hostConn.on('open', () => {
-                document.getElementById('lobby-status-text').innerText = "Успешно подключено к серверу!";
+                showOverlay("ПОДКЛЮЧЕНИЕ", "Вход на сервер...");
             });
 
             hostConn.on('error', () => {
-                document.getElementById('lobby-status-text').innerText = "Не удалось подключиться к серверу!";
+                backToMenuWithError("Ошибка соединения с сервером.");
+            });
+
+            hostConn.on('close', () => {
+                backToMenuWithError("Сервер закрыт или связь прервана.");
             });
 
             hostConn.on('data', data => {
-                if (data.type === 'LOBBY_UPDATE') {
-                    targetTeamSize = data.teamSize;
-                    document.getElementById('room-title-display').innerText = data.serverName;
-                    document.getElementById('lobby-timer-count').innerText = data.timer;
-                    renderLobbyList(data.connectedCount, data.teamSize);
-                } else if (data.type === 'START_MATCH') {
-                    document.getElementById('online-modal').classList.add('hidden');
-                    initTeams(data.teamSize, data.teamSize);
-                    resetGame();
+                if (data.type === 'ROOM_FULL') {
+                    backToMenuWithError("В комнате нет свободных мест.");
+                    return;
+                }
+                if (data.type === 'PAUSE_JOIN') {
+                    isRunning = false;
+                    scoreRed = data.scoreRed;
+                    scoreBlue = data.scoreBlue;
+                    gameTime = data.gameTime;
+                    updateHUD();
+                    showOverlay("ПАУЗА", `Вошёл игрок. Возобновление через ${data.timer} сек...`);
+                } else if (data.type === 'PAUSE_UPDATE') {
+                    updateOverlaySubtitle(`Возобновление через ${data.timer} сек...`);
+                } else if (data.type === 'RESUME_MATCH') {
+                    hideOverlay();
+                    scoreRed = data.scoreRed;
+                    scoreBlue = data.scoreBlue;
+                    gameTime = data.gameTime;
+                    updateHUD();
                     isRunning = true;
-                } else if (data.type === 'RETURN_TO_LOBBY') {
-                    returnClientToLobby(data.serverName, data.teamSize);
                 } else if (data.type === 'STATE') {
-                    ball.x = data.ball.x; ball.y = data.ball.y;
-                    scoreRed = data.scoreRed; scoreBlue = data.scoreBlue;
+                    ball.targetX = data.ball.x;
+                    ball.targetY = data.ball.y;
+                    scoreRed = data.scoreRed;
+                    scoreBlue = data.scoreBlue;
                     gameTime = data.gameTime;
                     data.players.forEach((pData, idx) => {
-                        if (players[idx]) { players[idx].x = pData.x; players[idx].y = pData.y; }
+                        if (players[idx]) {
+                            players[idx].targetX = pData.x;
+                            players[idx].targetY = pData.y;
+                            players[idx].isKicking = !!pData.isKicking;
+                        }
                     });
+                    if (!isRunning && !isPausedForJoin && document.getElementById('message-overlay').classList.contains('hidden')) {
+                        isRunning = true;
+                    }
                     updateHUD();
                 } else if (data.type === 'GOAL') {
                     handleGoal(data.text);
+                } else if (data.type === 'MATCH_END') {
+                    handleMatchEndClient(data.text);
                 }
             });
         });
     }
 
-    function setupHostClientLink(conn) {
+    function setupHostClientLink(link) {
+        const { conn, slotIndex } = link;
         conn.on('data', data => {
             if (data.type === 'INPUT') {
-                const connIdx = connections.indexOf(conn);
-                if (connIdx !== -1) {
-                    let pTarget = players[connIdx + 1]; 
-                    if (pTarget) updatePlayerFromInput(pTarget, data.input);
-                }
+                const pTarget = players[slotIndex];
+                if (pTarget) updatePlayerFromInput(pTarget, data.input);
             }
         });
         conn.on('close', () => {
-            connections = connections.filter(c => c !== conn);
-            updateLobbyUI();
+            peerLinks = peerLinks.filter(l => l !== link);
+            if (players[slotIndex]) {
+                players[slotIndex].isHuman = false;
+                players[slotIndex].vx = 0;
+                players[slotIndex].vy = 0;
+            }
+        });
+        conn.on('error', () => {
+            peerLinks = peerLinks.filter(l => l !== link);
+            if (players[slotIndex]) {
+                players[slotIndex].isHuman = false;
+            }
         });
     }
 
-    function startDynamicCountdown() {
-        isCountingDown = true;
-        lobbyTimer = 10;
-        document.getElementById('timer-container').style.display = 'block';
-        clearInterval(lobbyInterval);
-
-        lobbyInterval = setInterval(() => {
-            lobbyTimer--;
-            document.getElementById('lobby-timer-count').innerText = lobbyTimer;
-            
-            broadcastToClients({
-                type: 'LOBBY_UPDATE',
-                timer: lobbyTimer,
-                connectedCount: connections.length + 1,
-                teamSize: targetTeamSize,
-                serverName: serverName
-            });
-            updateLobbyUI();
-
-            if (lobbyTimer <= 0) {
-                forceStartMatch();
-            }
-        }, 1000);
-    }
-
-    function updateLobbyUI() {
-        renderLobbyList(connections.length + 1, targetTeamSize);
-        if (mode === 'HOST') {
-            broadcastToClients({
-                type: 'LOBBY_UPDATE',
-                timer: isCountingDown ? lobbyTimer : 10,
-                connectedCount: connections.length + 1,
-                teamSize: targetTeamSize,
-                serverName: serverName
-            });
-        }
-    }
-
-    function renderLobbyList(connected, teamSize) {
-        const totalSlots = teamSize * 2;
-        const listContainer = document.getElementById('lobby-players-list');
-        listContainer.innerHTML = '';
-
-        for (let i = 0; i < totalSlots; i++) {
-            const div = document.createElement('div');
-            div.className = 'lobby-player-slot';
-            const teamName = i < teamSize ? 'Красные' : 'Синие';
-            
-            if (i < connected) {
-                div.innerHTML = `<span>Слот ${i+1} (${teamName})</span> <b style="color:#10b981;">Игрок</b>`;
-            } else {
-                div.innerHTML = `<span>Слот ${i+1} (${teamName})</span> <span style="color:#94a3b8;">Бот (ИИ)</span>`;
-            }
-            listContainer.appendChild(div);
-        }
-    }
-
-    function forceStartMatch() {
-        if (mode !== 'HOST') return;
-        clearInterval(lobbyInterval);
-        removeServerFirebase(); // Удаляем из списка активных серверов, чтобы новые игроки не заходили во время матча
-
-        broadcastToClients({ type: 'START_MATCH', teamSize: targetTeamSize });
-        document.getElementById('online-modal').classList.add('hidden');
-        initTeams(targetTeamSize, targetTeamSize);
-        resetGame();
-        isRunning = true;
-        startTimer();
-    }
-
-    function returnClientToLobby(sName, tSize) {
-        isRunning = false;
-        document.getElementById('message-overlay').classList.add('hidden');
-        document.getElementById('online-modal').classList.remove('hidden');
-        document.getElementById('room-title-display').innerText = sName;
-        document.getElementById('lobby-status-text').innerText = "Матч окончен. Возврат в лобби...";
-        document.getElementById('timer-container').style.display = 'block';
-        document.getElementById('start-now-btn').classList.add('hidden');
-        targetTeamSize = tSize;
-        updateLobbyUI();
-    }
-
-    function cancelLobby() {
-        clearInterval(lobbyInterval);
-        isCountingDown = false;
-        if (mode === 'HOST') {
-            removeServerFirebase();
-            broadcastToClients({ type: 'RETURN_TO_LOBBY', serverName, teamSize: targetTeamSize });
-        }
-        document.getElementById('online-modal').classList.add('hidden');
-        document.getElementById('menu-modal').classList.remove('hidden');
-        mode = 'AI';
-    }
-
     function broadcastToClients(msg) {
-        connections.forEach(c => { if (c.open) c.send(msg); });
+        peerLinks.forEach(({ conn }) => {
+            if (conn && conn.open) conn.send(msg);
+        });
     }
 
     function initTeams(redNum, blueNum) {
         players = [];
         for (let i = 0; i < redNum; i++) {
+            const px = 200 + (i === 0 ? 0 : -60);
+            const py = FIELD.height / 2 + (i === 0 ? 0 : (i % 2 === 0 ? 80 * i : -80 * i));
             players.push({
                 id: i, team: 'red',
-                x: 200 + (i === 0 ? 0 : -60),
-                y: FIELD.height / 2 + (i === 0 ? 0 : (i % 2 === 0 ? 80 * i : -80 * i)),
-                vx: 0, vy: 0, radius: 20, color: '#ef4444', speed: 4.2, stamina: 100, isKicking: false
+                x: px, y: py, targetX: px, targetY: py,
+                vx: 0, vy: 0, radius: 20, color: '#ef4444', speed: 4.2, stamina: 100, isKicking: false,
+                isHuman: i === 0
             });
         }
         for (let i = 0; i < blueNum; i++) {
+            const idx = redNum + i;
+            const px = FIELD.width - 200 + (i === 0 ? 0 : 60);
+            const py = FIELD.height / 2 + (i === 0 ? 0 : (i % 2 === 0 ? 80 * i : -80 * i));
             players.push({
-                id: redNum + i, team: 'blue',
-                x: FIELD.width - 200 + (i === 0 ? 0 : 60),
-                y: FIELD.height / 2 + (i === 0 ? 0 : (i % 2 === 0 ? 80 * i : -80 * i)),
-                vx: 0, vy: 0, radius: 20, color: '#3b82f6', speed: 4.2, stamina: 100, isKicking: false
+                id: idx, team: 'blue',
+                x: px, y: py, targetX: px, targetY: py,
+                vx: 0, vy: 0, radius: 20, color: '#3b82f6', speed: 4.2, stamina: 100, isKicking: false,
+                isHuman: false
             });
         }
     }
@@ -816,8 +749,8 @@
 
     function resetPositions() {
         ball.x = FIELD.width / 2; ball.y = FIELD.height / 2;
+        ball.targetX = ball.x; ball.targetY = ball.y;
         ball.vx = 0; ball.vy = 0;
-
         let rIdx = 0, bIdx = 0;
         players.forEach(p => {
             p.vx = 0; p.vy = 0;
@@ -830,6 +763,8 @@
                 p.y = FIELD.height / 2 + (bIdx === 0 ? 0 : (bIdx % 2 === 0 ? 90 * bIdx : -90 * bIdx));
                 bIdx++;
             }
+            p.targetX = p.x;
+            p.targetY = p.y;
         });
     }
 
@@ -840,7 +775,7 @@
             if (mode !== 'CLIENT') {
                 gameTime--;
                 if (gameTime <= 0) {
-                    gameTime = 0; 
+                    gameTime = 0;
                     isRunning = false;
                     handleMatchEnd();
                 }
@@ -849,41 +784,69 @@
     }
 
     function handleMatchEnd() {
-        showMessage("МАТЧ ОКОНЧЕН!");
-
+        clearInterval(pauseInterval);
+        const text = `МАТЧ ОКОНЧЕН! Счёт: ${scoreRed} : ${scoreBlue}`;
+        showOverlay("ИТОГ МАТЧА", text);
         if (mode === 'HOST') {
-            broadcastToClients({ type: 'RETURN_TO_LOBBY', serverName, teamSize: targetTeamSize });
+            removeServerFirebase();
+            broadcastToClients({ type: 'MATCH_END', text });
         }
-
         setTimeout(() => {
-            document.getElementById('message-overlay').classList.add('hidden');
-            if (mode === 'AI') {
-                document.getElementById('menu-modal').classList.remove('hidden');
-            } else if (mode === 'HOST') {
-                document.getElementById('online-modal').classList.remove('hidden');
-                document.getElementById('room-title-display').innerText = serverName;
-                document.getElementById('lobby-status-text').innerText = "Матч окончен. Снова в лобби!";
-                document.getElementById('timer-container').style.display = 'block';
-                document.getElementById('start-now-btn').classList.remove('hidden');
-                registerServerFirebase(); // Снова возвращаем в список серверов
-                updateLobbyUI();
-            }
-        }, 3000);
+            backToMenu();
+        }, 4000);
+    }
+
+    function handleMatchEndClient(text) {
+        isRunning = false;
+        showOverlay("ИТОГ МАТЧА", text);
+        setTimeout(() => {
+            backToMenu();
+        }, 4000);
+    }
+
+    function backToMenu() {
+        clearInterval(pauseInterval);
+        isPausedForJoin = false;
+        hideOverlay();
+        isRunning = false;
+        if (mode === 'HOST') removeServerFirebase();
+        if (hostConn) {
+            try { hostConn.close(); } catch (e) {}
+            hostConn = null;
+        }
+        peerLinks.forEach(({ conn }) => {
+            try { conn.close(); } catch (e) {}
+        });
+        peerLinks = [];
+        document.getElementById('menu-modal').classList.remove('hidden');
+        mode = 'AI';
+    }
+
+    function backToMenuWithError(errText) {
+        alert(errText);
+        backToMenu();
     }
 
     function updateHUD() {
         document.getElementById('score-red').innerText = scoreRed;
         document.getElementById('score-blue').innerText = scoreBlue;
-
         const m = Math.floor(gameTime / 60).toString().padStart(2, '0');
         const s = (gameTime % 60).toString().padStart(2, '0');
         document.getElementById('timer').innerText = `${m}:${s}`;
     }
 
-    function showMessage(text) {
-        const overlay = document.getElementById('message-overlay');
-        document.getElementById('message-title').innerText = text;
-        overlay.classList.remove('hidden');
+    function showOverlay(title, subtitle) {
+        document.getElementById('message-title').innerText = title;
+        document.getElementById('message-subtitle').innerText = subtitle;
+        document.getElementById('message-overlay').classList.remove('hidden');
+    }
+
+    function updateOverlaySubtitle(subtitle) {
+        document.getElementById('message-subtitle').innerText = subtitle;
+    }
+
+    function hideOverlay() {
+        document.getElementById('message-overlay').classList.add('hidden');
     }
 
     let touchInput = { dx: 0, dy: 0, kick: false, boost: false };
@@ -909,7 +872,7 @@
         let moveX = 0, moveY = 0;
         if (input.up) moveY -= 1; if (input.down) moveY += 1;
         if (input.left) moveX -= 1; if (input.right) moveX += 1;
-        if (input.touchDx) { moveX = input.touchDx; moveY = input.touchDy; }
+        if (input.touchDx !== undefined) { moveX = input.touchDx; moveY = input.touchDy; }
 
         let currentSpeed = p.speed;
         if (input.boost && p.stamina > 5) {
@@ -921,27 +884,35 @@
 
         p.vx = moveX * currentSpeed;
         p.vy = moveY * currentSpeed;
-        p.isKicking = input.kick;
+        p.isKicking = !!input.kick;
     }
 
     let aiTick = 0;
-    function updatePhysics() {
+    function updatePhysics(now) {
         if (!isRunning) return;
 
         const myInput = getLocalInput();
 
         if (mode === 'CLIENT') {
-            if (hostConn && hostConn.open) hostConn.send({ type: 'INPUT', input: myInput });
+            if (hostConn && hostConn.open) {
+                hostConn.send({ type: 'INPUT', input: myInput });
+            }
+            // Плавная интерполяция для снижения рывков
+            ball.x += (ball.targetX - ball.x) * 0.45;
+            ball.y += (ball.targetY - ball.y) * 0.45;
+            players.forEach(p => {
+                p.x += (p.targetX - p.x) * 0.45;
+                p.y += (p.targetY - p.y) * 0.45;
+            });
             return;
         }
 
         if (players[0]) updatePlayerFromInput(players[0], myInput);
 
         aiTick += 0.05;
-        const humanSlots = 1 + connections.length;
 
         players.forEach((p, idx) => {
-            if (idx < humanSlots) return; 
+            if (p.isHuman) return;
 
             let targetX = ball.x, targetY = ball.y;
             const teamIndex = players.filter((item, i) => i < idx && item.team === p.team).length;
@@ -1005,21 +976,25 @@
         if (ball.x - ball.radius < FIELD.padding) {
             if (ball.y > goalTop && ball.y < goalBottom) {
                 scoreBlue++; handleGoal('ГОЛ! СИНИЕ ЗАБИЛИ!');
+                return;
             } else { ball.x = FIELD.padding + ball.radius; ball.vx *= -0.8; }
         }
 
         if (ball.x + ball.radius > FIELD.width - FIELD.padding) {
             if (ball.y > goalTop && ball.y < goalBottom) {
                 scoreRed++; handleGoal('SIUUU! ГОЛ КРАСНЫХ!');
+                return;
             } else { ball.x = FIELD.width - FIELD.padding - ball.radius; ball.vx *= -0.8; }
         }
 
-        if (mode === 'HOST' && connections.length > 0) {
+        // Отправка состояния раз в ~35 мс (~28 раз/сек), чтобы не перегружать сеть
+        if (mode === 'HOST' && peerLinks.length > 0 && now - lastNetBroadcast >= 35) {
+            lastNetBroadcast = now;
             broadcastToClients({
                 type: 'STATE',
                 ball: { x: ball.x, y: ball.y },
                 scoreRed, scoreBlue, gameTime,
-                players: players.map(p => ({ x: p.x, y: p.y }))
+                players: players.map(p => ({ x: p.x, y: p.y, isKicking: p.isKicking }))
             });
         }
 
@@ -1029,14 +1004,15 @@
     function handleGoal(text) {
         isRunning = false;
         playSiuuuSound();
-        showMessage(text);
+        showOverlay(text, `Счёт: ${scoreRed} : ${scoreBlue}`);
 
         if (mode === 'HOST') {
-            broadcastToClients({ type: 'GOAL', text });
+            broadcastToClients({ type: 'GOAL', text, scoreRed, scoreBlue });
         }
 
         setTimeout(() => {
-            document.getElementById('message-overlay').classList.add('hidden');
+            if (isPausedForJoin) return;
+            hideOverlay();
             resetPositions();
             isRunning = true;
         }, 2200);
@@ -1044,7 +1020,6 @@
 
     function render() {
         ctx.clearRect(0, 0, FIELD.width, FIELD.height);
-
         ctx.fillStyle = '#166534';
         ctx.fillRect(0, 0, FIELD.width, FIELD.height);
 
@@ -1094,10 +1069,9 @@
     function loop(currentTime) {
         requestAnimationFrame(loop);
         const elapsed = currentTime - lastFrameTime;
-
         if (elapsed > frameInterval) {
             lastFrameTime = currentTime - (elapsed % frameInterval);
-            updatePhysics();
+            updatePhysics(currentTime);
             render();
         }
     }
@@ -1108,7 +1082,6 @@
         const stick = document.getElementById('joystick-stick');
         const btnKick = document.getElementById('btn-kick');
         const btnBoost = document.getElementById('btn-boost');
-
         let touchId = null, startX = 0, startY = 0;
 
         joystick.addEventListener('touchstart', e => {
@@ -1143,9 +1116,8 @@
 
         btnKick.addEventListener('touchstart', (e) => { e.preventDefault(); touchInput.kick = true; });
         btnKick.addEventListener('touchend', (e) => { e.preventDefault(); touchInput.kick = false; });
-
         btnBoost.addEventListener('touchstart', (e) => { e.preventDefault(); touchInput.boost = true; });
-        btnBoost.addEventListener('touchend', (e) => { e.preventDefault(); touchInput.boost = false; });
+        btnBoost.addEventListener('touchchend', (e) => { e.preventDefault(); touchInput.boost = false; });
     }
 </script>
 </body>
