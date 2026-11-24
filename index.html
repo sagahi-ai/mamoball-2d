@@ -7,7 +7,7 @@
     <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-app.js";
-        import { getDatabase, ref, set, get, remove } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-database.js";
+        import { getDatabase, ref, set, get, remove, onDisconnect } from "https://www.gstatic.com/firebasejs/13.3.0/firebase-database.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyA17f6BWGK8739ollun8uq9gMj000HbMyE",
@@ -22,7 +22,7 @@
 
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
-        window.FB = { db, ref, set, get, remove };
+        window.FB = { db, ref, set, get, remove, onDisconnect };
     </script>
     <style>
         * {
@@ -360,6 +360,7 @@
         </div>
     </div>
 
+    <button id="leave-btn" onclick="leaveRoom()" style="display:none;position:fixed;top:8px;right:8px;z-index:1000;padding:6px 12px;border:0;border-radius:8px;background:#7f1d1d;color:#fff;font-size:14px">✖ Выйти</button>
     <div id="message-overlay" class="modal hidden" style="background: rgba(0,0,0,0.72);">
         <h1 id="message-title" style="font-size: 2.4rem;">ПАУЗА</h1>
         <p id="message-subtitle" style="font-size: 1.15rem; color: #cbd5e1; margin-top: 10px;">Ожидание игроков...</p>
@@ -419,106 +420,143 @@
         } catch (e) {}
     }
 
+    const TURN_SERVERS = []; // при необходимости: [{urls:'turn:host:3478', username:'..', credential:'..'}]
     let peer = null;
-    // Каждая запись: { conn, slotIndex }
-    let peerLinks = [];
+    let peerLinks = []; // { conn, slotIndex, lastSeen, lastInput }
     let hostConn = null;
     let myPeerId = '';
+    let mySlot = 0;
     let targetTeamSize = 3;
     let serverName = "Игровая комната";
+    let goalTimeout = null, rematchTimeout = null, clientPauseTimer = null, heartbeatTimer = null;
+    let goalPending = false, joinPauseQueued = false, matchEnded = false, fbDisconnectSet = false;
+    let pauseUntil = 0, pauseStartedAt = 0, clientPauseEnd = 0, lastHostMsg = 0;
+    let clientPhase = 'WAIT', lastInputSig = '', lastInputSent = 0, lastClientTick = 0;
 
-    function initPeerJS(onOpenCallback) {
+    function clearMatchTimers() {
+        clearInterval(pauseInterval); clearInterval(clientPauseTimer);
+        clearTimeout(goalTimeout); clearTimeout(rematchTimeout); clearInterval(timerInterval);
+        isPausedForJoin = false; goalPending = false; joinPauseQueued = false; matchEnded = false;
+    }
+    function setLeaveBtn(v) { document.getElementById('leave-btn').style.display = v ? 'block' : 'none'; }
+    function showToast(msg) {
+        const t = document.createElement('div');
+        t.textContent = msg;
+        t.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#1e293b;color:#fff;padding:10px 16px;border-radius:8px;z-index:9999;font:14px sans-serif';
+        document.body.appendChild(t);
+        setTimeout(() => t.remove(), 4000);
+    }
+    const esc = v => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const r1 = v => Math.round(v * 10) / 10;
+
+    function initPeerJS(cb) {
         if (peer && !peer.destroyed) {
-            if (onOpenCallback) onOpenCallback();
+            if (peer.open) { cb && cb(); } else if (cb) peer.once('open', () => cb());
             return;
         }
-        peer = new Peer({
-            config: {
-                iceServers: [
-                    { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' }
-                ]
-            }
-        });
-
+        let called = false;
+        peer = new Peer({ config: { iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, ...TURN_SERVERS
+        ] } });
         peer.on('open', id => {
             myPeerId = id;
-            if (onOpenCallback) onOpenCallback();
+            if (!called) { called = true; cb && cb(); }
         });
-
+        // Потеря связи с сигнальным сервером: без reconnect() новые игроки больше не смогут подключиться
+        peer.on('disconnected', () => { if (peer && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} } });
+        peer.on('close', () => { peer = null; });
+        peer.on('error', err => {
+            console.warn('Peer error:', err && err.type);
+            if (err && err.type === 'peer-unavailable') backToMenuWithError('Сервер не найден или уже закрыт.');
+        });
         peer.on('connection', conn => {
-            if (mode !== 'HOST') return;
-
-            const maxSlots = targetTeamSize * 2;
-            const slotIndex = allocateHumanSlot(maxSlots);
-            if (slotIndex === -1) {
-                conn.on('open', () => {
-                    conn.send({ type: 'ROOM_FULL' });
-                    setTimeout(() => conn.close(), 200);
-                });
-                return;
-            }
-
-            const link = { conn, slotIndex };
-            peerLinks.push(link);
-            if (players[slotIndex]) {
-                players[slotIndex].isHuman = true;
-            }
-
-            setupHostClientLink(link);
-
-            // При входе любого игрока (даже если не достигнут максимум) — пауза на 10 сек с сохранением счёта
-            triggerJoinPause();
+            if (mode !== 'HOST') { conn.on('open', () => { try { conn.close(); } catch (e) {} }); return; }
+            if (conn.open) onClientOpen(conn); else conn.on('open', () => onClientOpen(conn));
         });
     }
 
-    function allocateHumanSlot(maxSlots) {
-        const used = new Set(peerLinks.map(l => l.slotIndex));
-        // Слот 0 всегда за хостом
-        for (let i = 1; i < maxSlots; i++) {
-            if (!used.has(i)) return i;
+    function allocateHumanSlot() {
+        const humans = { red: 0, blue: 0 }, free = [];
+        players.forEach((p, i) => { if (p.isHuman) humans[p.team]++; else free.push(i); });
+        if (!free.length) return -1;
+        const prefer = humans.red <= humans.blue ? 'red' : 'blue';
+        const pick = free.find(i => players[i].team === prefer);
+        return pick !== undefined ? pick : free[0];
+    }
+
+    function stateObj() {
+        return { b: [r1(ball.x), r1(ball.y)], s: [scoreRed, scoreBlue, gameTime],
+                 p: players.map(p => [r1(p.x), r1(p.y), p.isKicking ? 1 : 0]) };
+    }
+
+    function onClientOpen(conn) {
+        if (mode !== 'HOST') return;
+        const slotIndex = allocateHumanSlot();
+        if (slotIndex === -1) {
+            try { conn.send({ type: 'ROOM_FULL' }); } catch (e) {}
+            setTimeout(() => { try { conn.close(); } catch (e) {} }, 300);
+            return;
         }
-        return -1;
+        const now = Date.now();
+        const link = { conn, slotIndex, lastSeen: now, lastInput: now };
+        peerLinks.push(link);
+        const p = players[slotIndex];
+        p.isHuman = true; p.vx = 0; p.vy = 0; // позиция бота сохраняется — без телепорта
+        setupHostClientLink(link);
+        try { conn.send({ type: 'WELCOME', slot: slotIndex, ended: matchEnded, state: stateObj() }); } catch (e) {}
+        registerServerFirebase();
+        if (!matchEnded) triggerJoinPause();
+    }
+
+    function broadcastPause() {
+        broadcastToClients({ type: 'PAUSE', left: Math.max(0, pauseUntil - Date.now()), scoreRed, scoreBlue, gameTime });
     }
 
     function triggerJoinPause() {
-        isRunning = false;
-        isPausedForJoin = true;
-        pauseTimer = 10;
-
-        showOverlay("ПАУЗА", `Вошёл игрок. Возобновление через ${pauseTimer} сек...`);
-        broadcastToClients({
-            type: 'PAUSE_JOIN',
-            timer: pauseTimer,
-            scoreRed,
-            scoreBlue,
-            gameTime
-        });
-
+        if (goalPending) { joinPauseQueued = true; return; } // пауза начнётся сразу после гола
+        const now = Date.now();
+        if (!isPausedForJoin) pauseStartedAt = now;
+        isRunning = false; isPausedForJoin = true;
+        pauseUntil = Math.min(now + 10000, pauseStartedAt + 20000); // повторные входы продлевают, но не дольше 20 с
+        broadcastPause();
+        const tick = () => {
+            const left = Math.ceil((pauseUntil - Date.now()) / 1000);
+            if (left <= 0) { clearInterval(pauseInterval); resumeMatchAfterJoin(); return; }
+            showOverlay('ПАУЗА', `Вошёл игрок. Игра продолжится через ${left} сек...`);
+        };
         clearInterval(pauseInterval);
-        pauseInterval = setInterval(() => {
-            pauseTimer--;
-            if (pauseTimer <= 0) {
-                clearInterval(pauseInterval);
-                resumeMatchAfterJoin();
-                return;
-            }
-            updateOverlaySubtitle(`Возобновление через ${pauseTimer} сек...`);
-            broadcastToClients({ type: 'PAUSE_UPDATE', timer: pauseTimer });
-        }, 1000);
+        pauseInterval = setInterval(tick, 250);
+        tick();
     }
 
     function resumeMatchAfterJoin() {
         isPausedForJoin = false;
         hideOverlay();
         isRunning = true;
-        broadcastToClients({
-            type: 'RESUME_MATCH',
-            scoreRed,
-            scoreBlue,
-            gameTime
-        });
+        broadcastToClients({ type: 'RESUME', scoreRed, scoreBlue, gameTime });
     }
+
+    function dropLink(link) {
+        if (!peerLinks.includes(link)) return;
+        peerLinks = peerLinks.filter(l => l !== link);
+        const p = players[link.slotIndex];
+        if (p) { p.isHuman = false; p.vx = 0; p.vy = 0; p.isKicking = false; }
+        try { link.conn.close(); } catch (e) {}
+        registerServerFirebase();
+    }
+
+    setInterval(() => { // хост: выкидываем «молчащих» игроков (закрытая вкладка, пропавшая сеть)
+        if (mode !== 'HOST') return;
+        const t = Date.now();
+        peerLinks.filter(l => t - l.lastSeen > 6000).forEach(dropLink);
+    }, 1000);
+
+    window.addEventListener('pagehide', () => {
+        try {
+            if (mode === 'HOST') { broadcastToClients({ type: 'HOST_LEFT' }); removeServerFirebase(); }
+            else if (hostConn && hostConn.open) hostConn.send({ type: 'BYE' });
+        } catch (e) {}
+    });
 
     function openHostModal() {
         document.getElementById('menu-modal').classList.add('hidden');
@@ -540,21 +578,20 @@
     }
 
     async function registerServerFirebase() {
-        if (!window.FB || !myPeerId) return;
+        if (!window.FB || !myPeerId || mode !== 'HOST') return;
         try {
             const serverRef = window.FB.ref(window.FB.db, 'servers/' + myPeerId);
+            if (window.FB.onDisconnect && !fbDisconnectSet) { window.FB.onDisconnect(serverRef).remove(); fbDisconnectSet = true; }
             await window.FB.set(serverRef, {
-                id: myPeerId, name: serverName, teamSize: targetTeamSize, time: Date.now()
+                id: myPeerId, name: serverName, teamSize: targetTeamSize,
+                players: 1 + peerLinks.length, time: Date.now()
             });
         } catch (e) {}
     }
 
     async function removeServerFirebase() {
         if (!window.FB || !myPeerId) return;
-        try {
-            const serverRef = window.FB.ref(window.FB.db, 'servers/' + myPeerId);
-            await window.FB.remove(serverRef);
-        } catch (e) {}
+        try { await window.FB.remove(window.FB.ref(window.FB.db, 'servers/' + myPeerId)); } catch (e) {}
     }
 
     async function refreshServersFirebase() {
@@ -576,7 +613,13 @@
                     count++;
                     const item = document.createElement('div');
                     item.className = 'server-item';
-                    item.innerHTML = `<span><b>${srv.name}</b> (${srv.teamSize * 2} мест)</span> <button onclick="joinServer('${srv.id}', '${srv.name}', ${srv.teamSize})">Войти</button>`;
+                    const cur = srv.players || 1, max = srv.teamSize * 2;
+                    item.innerHTML = `<span><b>${esc(srv.name)}</b> (${cur}/${max})</span> `;
+                    const btn = document.createElement('button');
+                    btn.textContent = cur >= max ? 'Полная' : 'Войти';
+                    btn.disabled = cur >= max;
+                    btn.addEventListener('click', () => joinServer(srv.id, srv.name, srv.teamSize));
+                    item.appendChild(btn);
                     listEl.appendChild(item);
                 }
             });
@@ -593,13 +636,12 @@
     function createRoom() {
         serverName = document.getElementById('server-name-input').value.trim() || "Комната";
         targetTeamSize = parseInt(document.getElementById('team-format').value);
-
         initPeerJS(() => {
-            mode = 'HOST';
-            peerLinks = [];
+            clearMatchTimers();
+            mode = 'HOST'; mySlot = 0; fbDisconnectSet = false; peerLinks = [];
             document.getElementById('host-modal').classList.add('hidden');
+            setLeaveBtn(true);
             registerServerFirebase();
-
             initTeams(targetTeamSize, targetTeamSize);
             resetGame();
             isRunning = true;
@@ -607,102 +649,124 @@
         });
     }
 
+    function applyState(d, snap) {
+        ball.targetX = d.b[0]; ball.targetY = d.b[1];
+        scoreRed = d.s[0]; scoreBlue = d.s[1]; gameTime = d.s[2];
+        d.p.forEach((a, i) => {
+            const p = players[i]; if (!p) return;
+            p.targetX = a[0]; p.targetY = a[1]; p.isKicking = !!a[2];
+            if (snap) { p.x = a[0]; p.y = a[1]; }
+        });
+        if (snap) { ball.x = ball.targetX; ball.y = ball.targetY; }
+        updateHUD();
+    }
+
+    function onHostData(data) {
+        lastHostMsg = Date.now();
+        if (typeof data === 'string') {
+            let d; try { d = JSON.parse(data); } catch (e) { return; }
+            applyState(d, false);
+            if (clientPhase === 'WAIT') { clientPhase = 'PLAY'; hideOverlay(); isRunning = true; }
+            return;
+        }
+        if (!data || !data.type) return;
+        switch (data.type) {
+            case 'ROOM_FULL': backToMenuWithError('В комнате нет свободных мест.'); break;
+            case 'HOST_LEFT': backToMenuWithError('Хост закрыл комнату.'); break;
+            case 'WELCOME':
+                mySlot = data.slot;
+                applyState(data.state, true);
+                if (data.ended) { clientPhase = 'END'; matchEnded = true; showOverlay('ИТОГ МАТЧА', 'Скоро реванш...'); }
+                else { clientPhase = 'WAIT'; showOverlay('ПОДКЛЮЧЕНИЕ', 'Вход в игру...'); }
+                break;
+            case 'PAUSE':
+                isRunning = false; isPausedForJoin = true; clientPhase = 'PAUSE';
+                scoreRed = data.scoreRed; scoreBlue = data.scoreBlue; gameTime = data.gameTime; updateHUD();
+                clientPauseEnd = Date.now() + data.left;
+                clearInterval(clientPauseTimer);
+                const tick = () => showOverlay('ПАУЗА', `Вошёл игрок. Игра продолжится через ${Math.max(0, Math.ceil((clientPauseEnd - Date.now()) / 1000))} сек...`);
+                clientPauseTimer = setInterval(tick, 250); tick();
+                break;
+            case 'RESUME':
+                clearInterval(clientPauseTimer); clearTimeout(goalTimeout);
+                isPausedForJoin = false; goalPending = false; matchEnded = false; clientPhase = 'PLAY';
+                scoreRed = data.scoreRed; scoreBlue = data.scoreBlue; gameTime = data.gameTime; updateHUD();
+                hideOverlay(); isRunning = true;
+                break;
+            case 'GOAL':
+                scoreRed = data.scoreRed; scoreBlue = data.scoreBlue; clientPhase = 'GOAL';
+                handleGoal(data.text);
+                break;
+            case 'MATCH_END': handleMatchEndClient(data.text); break;
+        }
+    }
+
     function joinServer(id, sName, tSize) {
-        mode = 'CLIENT';
-        targetTeamSize = tSize;
-        serverName = sName;
+        clearMatchTimers();
+        mode = 'CLIENT'; targetTeamSize = tSize; serverName = sName; mySlot = -1; clientPhase = 'WAIT';
         initTeams(tSize, tSize);
         document.getElementById('browser-modal').classList.add('hidden');
-
+        showOverlay("ПОДКЛЮЧЕНИЕ", "Вход на сервер...");
+        setLeaveBtn(true);
         initPeerJS(() => {
-            hostConn = peer.connect(id, { reliable: true });
-
-            hostConn.on('open', () => {
-                showOverlay("ПОДКЛЮЧЕНИЕ", "Вход на сервер...");
+            const conn = peer.connect(id, { reliable: true });
+            hostConn = conn;
+            lastHostMsg = Date.now();
+            const openTimeout = setTimeout(() => {
+                if (hostConn === conn && !conn.open) backToMenuWithError('Не удалось подключиться (нужен TURN-сервер или хост недоступен).');
+            }, 15000);
+            conn.on('open', () => {
+                clearTimeout(openTimeout);
+                lastHostMsg = Date.now();
+                clearInterval(heartbeatTimer);
+                heartbeatTimer = setInterval(() => {
+                    if (hostConn !== conn) return;
+                    if (Date.now() - lastHostMsg > 8000) { backToMenuWithError('Связь с хостом потеряна.'); return; }
+                    try { conn.send({ type: 'PING' }); } catch (e) {}
+                }, 1000);
             });
-
-            hostConn.on('error', () => {
-                backToMenuWithError("Ошибка соединения с сервером.");
-            });
-
-            hostConn.on('close', () => {
-                backToMenuWithError("Сервер закрыт или связь прервана.");
-            });
-
-            hostConn.on('data', data => {
-                if (data.type === 'ROOM_FULL') {
-                    backToMenuWithError("В комнате нет свободных мест.");
-                    return;
-                }
-                if (data.type === 'PAUSE_JOIN') {
-                    isRunning = false;
-                    scoreRed = data.scoreRed;
-                    scoreBlue = data.scoreBlue;
-                    gameTime = data.gameTime;
-                    updateHUD();
-                    showOverlay("ПАУЗА", `Вошёл игрок. Возобновление через ${data.timer} сек...`);
-                } else if (data.type === 'PAUSE_UPDATE') {
-                    updateOverlaySubtitle(`Возобновление через ${data.timer} сек...`);
-                } else if (data.type === 'RESUME_MATCH') {
-                    hideOverlay();
-                    scoreRed = data.scoreRed;
-                    scoreBlue = data.scoreBlue;
-                    gameTime = data.gameTime;
-                    updateHUD();
-                    isRunning = true;
-                } else if (data.type === 'STATE') {
-                    ball.targetX = data.ball.x;
-                    ball.targetY = data.ball.y;
-                    scoreRed = data.scoreRed;
-                    scoreBlue = data.scoreBlue;
-                    gameTime = data.gameTime;
-                    data.players.forEach((pData, idx) => {
-                        if (players[idx]) {
-                            players[idx].targetX = pData.x;
-                            players[idx].targetY = pData.y;
-                            players[idx].isKicking = !!pData.isKicking;
-                        }
-                    });
-                    if (!isRunning && !isPausedForJoin && document.getElementById('message-overlay').classList.contains('hidden')) {
-                        isRunning = true;
-                    }
-                    updateHUD();
-                } else if (data.type === 'GOAL') {
-                    handleGoal(data.text);
-                } else if (data.type === 'MATCH_END') {
-                    handleMatchEndClient(data.text);
-                }
-            });
+            conn.on('error', () => { if (hostConn === conn) backToMenuWithError('Ошибка соединения с сервером.'); });
+            conn.on('close', () => { if (hostConn === conn) backToMenuWithError('Сервер закрыт или связь прервана.'); });
+            conn.on('data', data => { if (hostConn === conn) onHostData(data); });
         });
     }
 
     function setupHostClientLink(link) {
         const { conn, slotIndex } = link;
         conn.on('data', data => {
-            if (data.type === 'INPUT') {
-                const pTarget = players[slotIndex];
-                if (pTarget) updatePlayerFromInput(pTarget, data.input);
+            link.lastSeen = Date.now();
+            if (!data || typeof data !== 'object') return;
+            if (data.type === 'INPUT' && data.input && typeof data.input === 'object') {
+                link.lastInput = link.lastSeen;
+                const inp = data.input;
+                if (typeof inp.touchDx === 'number') {
+                    inp.touchDx = Math.max(-1, Math.min(1, inp.touchDx || 0));
+                    inp.touchDy = Math.max(-1, Math.min(1, inp.touchDy || 0));
+                }
+                if (isRunning && players[slotIndex]) updatePlayerFromInput(players[slotIndex], inp);
+            } else if (data.type === 'PING') {
+                try { conn.send({ type: 'PONG' }); } catch (e) {}
+            } else if (data.type === 'BYE') {
+                dropLink(link);
             }
         });
-        conn.on('close', () => {
-            peerLinks = peerLinks.filter(l => l !== link);
-            if (players[slotIndex]) {
-                players[slotIndex].isHuman = false;
-                players[slotIndex].vx = 0;
-                players[slotIndex].vy = 0;
-            }
-        });
-        conn.on('error', () => {
-            peerLinks = peerLinks.filter(l => l !== link);
-            if (players[slotIndex]) {
-                players[slotIndex].isHuman = false;
-            }
-        });
+        conn.on('close', () => dropLink(link));
+        conn.on('error', () => dropLink(link));
     }
 
     function broadcastToClients(msg) {
         peerLinks.forEach(({ conn }) => {
-            if (conn && conn.open) conn.send(msg);
+            if (conn && conn.open) { try { conn.send(msg); } catch (e) {} }
+        });
+    }
+
+    function broadcastState() {
+        const str = JSON.stringify(stateObj()); // сериализуем один раз для всех
+        peerLinks.forEach(({ conn }) => {
+            if (!conn || !conn.open) return;
+            const dc = conn.dataChannel;
+            if (dc && dc.bufferedAmount > 32768) return; // канал забит — пропускаем кадр, а не копим очередь
+            try { conn.send(str); } catch (e) {}
         });
     }
 
@@ -732,7 +796,7 @@
     }
 
     function startAIMatch() {
-        mode = 'AI';
+        clearMatchTimers(); mode = 'AI'; mySlot = 0; setLeaveBtn(true);
         targetTeamSize = parseInt(document.getElementById('main-team-format').value) || 3;
         initTeams(targetTeamSize, targetTeamSize);
         document.getElementById('menu-modal').classList.add('hidden');
@@ -771,60 +835,67 @@
     function startTimer() {
         clearInterval(timerInterval);
         timerInterval = setInterval(() => {
-            if (!isRunning) return;
-            if (mode !== 'CLIENT') {
-                gameTime--;
-                if (gameTime <= 0) {
-                    gameTime = 0;
-                    isRunning = false;
-                    handleMatchEnd();
-                }
-            }
+            if (!isRunning || mode === 'CLIENT') return;
+            gameTime--;
+            if (gameTime <= 0) { gameTime = 0; handleMatchEnd(); }
         }, 1000);
     }
 
     function handleMatchEnd() {
-        clearInterval(pauseInterval);
+        clearMatchTimers();
+        isRunning = false; matchEnded = true;
+        updateHUD();
         const text = `МАТЧ ОКОНЧЕН! Счёт: ${scoreRed} : ${scoreBlue}`;
-        showOverlay("ИТОГ МАТЧА", text);
         if (mode === 'HOST') {
-            removeServerFirebase();
+            showOverlay("ИТОГ МАТЧА", text + ' • реванш через 8 сек');
             broadcastToClients({ type: 'MATCH_END', text });
+            rematchTimeout = setTimeout(startRematch, 8000);
+        } else {
+            showOverlay("ИТОГ МАТЧА", text);
+            rematchTimeout = setTimeout(() => { if (mode === 'AI') backToMenu(); }, 4000);
         }
-        setTimeout(() => {
-            backToMenu();
-        }, 4000);
+    }
+
+    function startRematch() {
+        if (mode !== 'HOST') return;
+        matchEnded = false;
+        resetGame(); hideOverlay();
+        isRunning = true;
+        startTimer();
+        broadcastToClients({ type: 'RESUME', scoreRed, scoreBlue, gameTime });
+        registerServerFirebase();
     }
 
     function handleMatchEndClient(text) {
-        isRunning = false;
-        showOverlay("ИТОГ МАТЧА", text);
-        setTimeout(() => {
-            backToMenu();
-        }, 4000);
+        clearInterval(clientPauseTimer); clearTimeout(goalTimeout);
+        isRunning = false; isPausedForJoin = false; goalPending = false; matchEnded = true; clientPhase = 'END';
+        showOverlay("ИТОГ МАТЧА", text + ' • скоро реванш');
+    }
+
+    function leaveRoom() {
+        try {
+            if (mode === 'HOST') broadcastToClients({ type: 'HOST_LEFT' });
+            else if (hostConn && hostConn.open) hostConn.send({ type: 'BYE' });
+        } catch (e) {}
+        setTimeout(backToMenu, 100);
     }
 
     function backToMenu() {
-        clearInterval(pauseInterval);
-        isPausedForJoin = false;
-        hideOverlay();
+        clearMatchTimers(); clearInterval(heartbeatTimer);
+        hideOverlay(); setLeaveBtn(false);
         isRunning = false;
         if (mode === 'HOST') removeServerFirebase();
-        if (hostConn) {
-            try { hostConn.close(); } catch (e) {}
-            hostConn = null;
-        }
-        peerLinks.forEach(({ conn }) => {
-            try { conn.close(); } catch (e) {}
-        });
-        peerLinks = [];
+        const hc = hostConn; hostConn = null;
+        if (hc) { try { hc.close(); } catch (e) {} }
+        const links = peerLinks; peerLinks = [];
+        links.forEach(l => { try { l.conn.close(); } catch (e) {} });
         document.getElementById('menu-modal').classList.remove('hidden');
         mode = 'AI';
     }
 
     function backToMenuWithError(errText) {
-        alert(errText);
         backToMenu();
+        showToast(errText);
     }
 
     function updateHUD() {
@@ -890,24 +961,36 @@
     let aiTick = 0;
     function updatePhysics(now) {
         if (!isRunning) return;
-
         const myInput = getLocalInput();
 
         if (mode === 'CLIENT') {
-            if (hostConn && hostConn.open) {
-                hostConn.send({ type: 'INPUT', input: myInput });
+            if (hostConn && hostConn.open && now - lastInputSent >= 30) {
+                const sig = JSON.stringify(myInput);
+                if (sig !== lastInputSig || now - lastInputSent >= 100) {
+                    try { hostConn.send({ type: 'INPUT', input: myInput }); } catch (e) {}
+                    lastInputSig = sig; lastInputSent = now;
+                }
             }
-            // Плавная интерполяция для снижения рывков
-            ball.x += (ball.targetX - ball.x) * 0.45;
-            ball.y += (ball.targetY - ball.y) * 0.45;
-            players.forEach(p => {
-                p.x += (p.targetX - p.x) * 0.45;
-                p.y += (p.targetY - p.y) * 0.45;
-            });
+            const dt = Math.min(0.1, (now - (lastClientTick || now)) / 1000);
+            lastClientTick = now;
+            const k = 1 - Math.exp(-dt * 20); // сглаживание не зависит от FPS
+            const sm = (o, tx, ty) => {
+                if (Math.abs(tx - o.x) > 150 || Math.abs(ty - o.y) > 150) { o.x = tx; o.y = ty; }
+                else { o.x += (tx - o.x) * k; o.y += (ty - o.y) * k; }
+            };
+            sm(ball, ball.targetX, ball.targetY);
+            players.forEach(p => sm(p, p.targetX, p.targetY));
             return;
         }
 
         if (players[0]) updatePlayerFromInput(players[0], myInput);
+        const tNow = Date.now();
+        peerLinks.forEach(l => { // нет свежих инпутов — игрок не бежит по инерции
+            if (tNow - l.lastInput > 500) {
+                const p = players[l.slotIndex];
+                if (p) { p.vx = 0; p.vy = 0; p.isKicking = false; }
+            }
+        });
 
         aiTick += 0.05;
 
@@ -990,31 +1073,35 @@
         // Отправка состояния раз в ~35 мс (~28 раз/сек), чтобы не перегружать сеть
         if (mode === 'HOST' && peerLinks.length > 0 && now - lastNetBroadcast >= 35) {
             lastNetBroadcast = now;
-            broadcastToClients({
-                type: 'STATE',
-                ball: { x: ball.x, y: ball.y },
-                scoreRed, scoreBlue, gameTime,
-                players: players.map(p => ({ x: p.x, y: p.y, isKicking: p.isKicking }))
-            });
+            broadcastState();
         }
 
         updateHUD();
     }
 
     function handleGoal(text) {
-        isRunning = false;
+        isRunning = false; goalPending = true;
         playSiuuuSound();
+        updateHUD();
         showOverlay(text, `Счёт: ${scoreRed} : ${scoreBlue}`);
+        clearTimeout(goalTimeout);
 
-        if (mode === 'HOST') {
-            broadcastToClients({ type: 'GOAL', text, scoreRed, scoreBlue });
+        if (mode === 'CLIENT') { // возобновление придёт от хоста (RESUME); это лишь страховка
+            goalTimeout = setTimeout(() => {
+                if (!goalPending) return;
+                goalPending = false; hideOverlay(); isRunning = true; clientPhase = 'PLAY';
+            }, 8000);
+            return;
         }
+        if (mode === 'HOST') broadcastToClients({ type: 'GOAL', text, scoreRed, scoreBlue });
 
-        setTimeout(() => {
-            if (isPausedForJoin) return;
-            hideOverlay();
+        goalTimeout = setTimeout(() => {
+            goalPending = false;
             resetPositions();
+            if (mode === 'HOST' && joinPauseQueued) { joinPauseQueued = false; triggerJoinPause(); return; }
+            hideOverlay();
             isRunning = true;
+            if (mode === 'HOST') broadcastToClients({ type: 'RESUME', scoreRed, scoreBlue, gameTime });
         }, 2200);
     }
 
@@ -1059,6 +1146,10 @@
             ctx.strokeStyle = p.isKicking ? '#f59e0b' : '#ffffff';
             ctx.lineWidth = p.isKicking ? 4 : 2;
             ctx.stroke();
+            if (p.id === mySlot) {
+                ctx.beginPath(); ctx.arc(p.x, p.y, p.radius + 6, 0, Math.PI * 2);
+                ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2; ctx.stroke();
+            }
         });
     }
 
@@ -1069,7 +1160,7 @@
     function loop(currentTime) {
         requestAnimationFrame(loop);
         const elapsed = currentTime - lastFrameTime;
-        if (elapsed > frameInterval) {
+        if (elapsed >= frameInterval - 1) { // допуск, иначе на 60 Гц часть кадров теряется
             lastFrameTime = currentTime - (elapsed % frameInterval);
             updatePhysics(currentTime);
             render();
@@ -1117,7 +1208,7 @@
         btnKick.addEventListener('touchstart', (e) => { e.preventDefault(); touchInput.kick = true; });
         btnKick.addEventListener('touchend', (e) => { e.preventDefault(); touchInput.kick = false; });
         btnBoost.addEventListener('touchstart', (e) => { e.preventDefault(); touchInput.boost = true; });
-        btnBoost.addEventListener('touchchend', (e) => { e.preventDefault(); touchInput.boost = false; });
+        btnBoost.addEventListener('touchend', (e) => { e.preventDefault(); touchInput.boost = false; });
     }
 </script>
 </body>
