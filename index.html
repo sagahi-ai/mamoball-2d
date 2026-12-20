@@ -269,6 +269,24 @@
             touch-action: manipulation;
         }
         .touch-btn-boost { background: rgba(22, 163, 74, 0.6); }
+
+        /* Football mystery quiz */
+        #quiz-modal { z-index: 50; background: radial-gradient(circle at top, #17345a, #07111f 72%); }
+        .quiz-panel { width:min(680px,100%); max-height:100%; overflow:auto; background:#101d31; border:1px solid #355276; border-radius:20px; padding:clamp(16px,3vw,28px); box-shadow:0 20px 70px #0009; }
+        .quiz-panel h2 { color:#fbbf24; font-size:clamp(1.4rem,4vw,2rem); }
+        .quiz-muted { color:#a9bad0; font-size:.9rem; }
+        .quiz-levels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:18px 0; }
+        .quiz-level { padding:14px 10px; border:1px solid #355276; border-radius:12px; background:#172943; color:white; cursor:pointer; text-align:left; }
+        .quiz-level strong { display:block; margin-bottom:4px; }
+        .quiz-level:hover { border-color:#fbbf24; background:#203958; }
+        .quiz-clue { background:#0b1627; border:1px solid #263d5a; border-radius:10px; padding:11px 13px; text-align:left; margin:8px 0; }
+        .quiz-answer-row { display:flex; gap:8px; margin-top:14px; }
+        #quiz-answer { flex:1; min-width:0; user-select:text; -webkit-user-select:text; padding:13px; border-radius:10px; border:1px solid #48617f; background:#f8fafc; color:#111827; font-size:1rem; }
+        .quiz-action { border:0; border-radius:10px; padding:12px 16px; background:#e9a817; color:#111827; font-weight:800; cursor:pointer; }
+        .quiz-action.secondary { background:#334b68; color:white; }
+        #quiz-feedback { min-height:24px; margin-top:10px; font-weight:700; }
+        #quiz-player-photo { width:min(260px,80%); max-height:240px; object-fit:cover; border-radius:14px; border:3px solid #fbbf24; margin:12px auto; display:block; }
+        @media(max-width:480px){ .quiz-levels{grid-template-columns:1fr 1fr}.quiz-answer-row{flex-direction:column}.quiz-panel{padding:14px} }
     </style>
 </head>
 <body>
@@ -324,6 +342,7 @@
             <button class="btn btn-success" onclick="openServerBrowser()">🌐 Список Серверов</button>
             <button class="btn" onclick="openHostModal()">➕ Создать Сервер</button>
             <button class="btn btn-secondary" onclick="startAIMatch()">🤖 Одиночная игра</button>
+            <button class="btn" style="background:#b45309" onclick="openFootballQuiz()">⚽ Угадай футболиста</button>
         </div>
     </div>
 
@@ -358,6 +377,44 @@
             <button class="btn btn-secondary" onclick="refreshServersFirebase()">🔄 Обновить</button>
             <button class="btn btn-secondary" onclick="closeServerBrowser()">Назад</button>
         </div>
+    </div>
+
+
+    <div id="quiz-modal" class="modal hidden">
+      <div class="quiz-panel">
+        <div id="quiz-home">
+          <h2>⚽ FOOTBALL MYSTERY</h2>
+          <p class="quiz-muted">Угадай футболиста по подсказкам. После каждых двух ошибок открывается новая подсказка.</p>
+          <div class="quiz-levels">
+            <button class="quiz-level" onclick="startFootballQuiz('easy')"><strong>🟢 Easy</strong><span class="quiz-muted">Легенды и суперзвёзды</span></button>
+            <button class="quiz-level" onclick="startFootballQuiz('medium')"><strong>🔵 Medium</strong><span class="quiz-muted">Известные игроки ЛЧ</span></button>
+            <button class="quiz-level" onclick="startFootballQuiz('hard')"><strong>🟠 Hard</strong><span class="quiz-muted">Менее очевидные игроки ЛЧ</span></button>
+            <button class="quiz-level" onclick="startFootballQuiz('expert')"><strong>🔴 Expert</strong><span class="quiz-muted">Для настоящих знатоков</span></button>
+          </div>
+          <button class="quiz-action secondary" onclick="closeFootballQuiz()">← Назад в меню</button>
+        </div>
+        <div id="quiz-play" class="hidden">
+          <div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><span id="quiz-level-label" class="quiz-muted"></span><strong id="quiz-progress">1 / 10</strong></div>
+          <h2 style="margin-top:12px">Who is this footballer?</h2>
+          <p class="quiz-muted">Прочитай подсказки и введи имя игрока на английском или русском.</p>
+          <div id="quiz-clues"></div>
+          <p class="quiz-muted" id="quiz-attempts"></p>
+          <div class="quiz-answer-row"><input id="quiz-answer" type="text" autocomplete="off" placeholder="Enter player's name..."><button class="quiz-action" onclick="submitFootballGuess()">GUESS</button></div>
+          <div id="quiz-feedback" aria-live="polite"></div>
+          <div id="quiz-success" class="hidden">
+            <h2 style="color:#4ade80">🎉 CORRECT! WELL PLAYED!</h2>
+            <img id="quiz-player-photo" alt="Footballer photo" />
+            <p id="quiz-player-name" style="font-size:1.25rem;font-weight:800"></p>
+            <p id="quiz-player-detail" class="quiz-muted"></p>
+            <button class="quiz-action" onclick="nextFootballQuestion()">NEXT PLAYER →</button>
+          </div>
+          <div style="display:flex;justify-content:space-between;gap:8px;margin-top:16px"><span id="quiz-score" class="quiz-muted">Score: 0</span><button class="quiz-action secondary" onclick="quitFootballQuiz()">Exit quiz</button></div>
+        </div>
+        <div id="quiz-finish" class="hidden">
+          <h2>🏆 QUIZ COMPLETE!</h2><p id="quiz-final-score" style="font-size:1.3rem;margin:18px 0"></p>
+          <button class="quiz-action" onclick="showQuizHome()">Choose another level</button>
+        </div>
+      </div>
     </div>
 
     <button id="leave-btn" onclick="leaveRoom()" style="display:none;position:fixed;top:8px;right:8px;z-index:1000;padding:6px 12px;border:0;border-radius:8px;background:#7f1d1d;color:#fff;font-size:14px">✖ Выйти</button>
@@ -1210,6 +1267,60 @@
         btnBoost.addEventListener('touchstart', (e) => { e.preventDefault(); touchInput.boost = true; });
         btnBoost.addEventListener('touchend', (e) => { e.preventDefault(); touchInput.boost = false; });
     }
+
+
+// ===== MAMOBALL FOOTBALL MYSTERY QUIZ =====
+const footballQuizBank = {
+ easy: [
+  {name:'Pele',aliases:['pelé','edson arantes do nascimento'],clues:['I am Brazilian.','I played as a forward.','I won three FIFA World Cups.','I was nicknamed The King of Football.'],detail:'Brazilian legend · Three-time World Cup winner'},
+  {name:'Diego Maradona',aliases:['maradona','diego armando maradona'],clues:['I am from Argentina.','I played as an attacking midfielder.','I captained Argentina to the 1986 World Cup title.','The “Hand of God” goal is associated with me.'],detail:'Argentine legend · 1986 World Cup champion'},
+  {name:'Lionel Messi',aliases:['messi','leo messi','lionel andres messi'],clues:['I am from Argentina.','I usually play as a forward or attacking playmaker.','I spent many years at Barcelona.','I won the 2022 FIFA World Cup.'],detail:'Argentina · World Cup winner'},
+  {name:'Cristiano Ronaldo',aliases:['ronaldo','cr7','cristiano'],clues:['I am Portuguese.','I play as a forward.','I have played for Manchester United, Real Madrid and Juventus.','I am the Champions League all-time top scorer.'],detail:'Portugal · Five-time Champions League winner'},
+  {name:'Zinedine Zidane',aliases:['zidane','zizou'],clues:['I am French.','I played in midfield.','I scored a famous volley in the 2002 Champions League final.','I won the 1998 World Cup as a player.'],detail:'France · World Cup winner and former Real Madrid coach'},
+  {name:'Ronaldo Nazario',aliases:['ronaldo nazario','ronaldo fenomeno','r9'],clues:['I am Brazilian.','I was a striker known for speed and dribbling.','I won two FIFA World Cups.','My nickname is O Fenômeno.'],detail:'Brazil · Two-time World Cup winner'}
+ ],
+ medium: [
+  {name:'Luka Modric',aliases:['modric','luka'],clues:['I am Croatian.','I play in central midfield.','I won the 2018 Ballon d’Or.','I reached the 2018 World Cup final with my country.'],detail:'Croatia · 2018 Ballon d’Or'},
+  {name:'Karim Benzema',aliases:['benzema','karim'],clues:['I am French.','I play as a striker.','I spent many seasons at Real Madrid.','I won the 2022 Ballon d’Or.'],detail:'France · 2022 Ballon d’Or'},
+  {name:'Andres Iniesta',aliases:['iniesta','andres'],clues:['I am Spanish.','I played as a midfielder.','I scored the winning goal in the 2010 World Cup final.','I spent most of my European career at Barcelona.'],detail:'Spain · 2010 World Cup winner'},
+  {name:'Sergio Ramos',aliases:['ramos','sergio'],clues:['I am Spanish.','I play as a defender.','I was captain of Real Madrid for several years.','I scored in the 2014 Champions League final.'],detail:'Spain · World Cup and multiple Champions League winner'},
+  {name:'Robert Lewandowski',aliases:['lewandowski','lewy','robert'],clues:['I am Polish.','I play as a striker.','I starred for Bayern Munich and Borussia Dortmund.','I scored five goals in nine minutes in a Bundesliga match.'],detail:'Poland · Champions League winner'},
+  {name:'Kylian Mbappe',aliases:['mbappe','kylian','kylian mbappé'],clues:['I am French.','I play as a forward.','I won the 2018 World Cup.','I moved to Real Madrid in 2024.'],detail:'France · World Cup winner'}
+ ],
+ hard: [
+  {name:'Edin Dzeko',aliases:['dzeko','edin'],clues:['I am from Bosnia and Herzegovina.','I play as a striker.','I have played for Manchester City, Roma and Inter.','I reached the Champions League final with Inter in 2023.'],detail:'Bosnia and Herzegovina · Experienced European striker'},
+  {name:'Mario Mandzukic',aliases:['mandzukic','mario'],clues:['I am Croatian.','I played as a striker.','I scored for Juventus in the 2017 Champions League final.','I also played for Bayern Munich and Atletico Madrid.'],detail:'Croatia · Champions League finalist'},
+  {name:'Sadio Mane',aliases:['mane','sadio'],clues:['I am Senegalese.','I play as a forward.','I won the Champions League with Liverpool.','I have also played for Bayern Munich.'],detail:'Senegal · African champion and Champions League winner'},
+  {name:'Angel Di Maria',aliases:['di maria','dimaria','angel'],clues:['I am Argentine.','I play as a winger or attacking midfielder.','I scored in the 2014 Champions League final.','I won the 2022 World Cup.'],detail:'Argentina · World Cup winner'},
+  {name:'Thomas Muller',aliases:['muller','thomas'],clues:['I am German.','I play as an attacking player.','I spent my senior career at Bayern Munich for many years.','I won the 2014 World Cup.'],detail:'Germany · World Cup and Champions League winner'},
+  {name:'Javier Zanetti',aliases:['zanetti','javier'],clues:['I am Argentine.','I played mainly as a full-back or midfielder.','I captained Inter Milan.','I won the 2010 Champions League with Inter.'],detail:'Argentina · Inter legend'}
+ ],
+ expert: [
+  {name:'Rui Costa',aliases:['ruicosta','rui'],clues:['I am Portuguese.','I played as an attacking midfielder.','I represented Benfica, Fiorentina and AC Milan.','I was known for my passing and vision.'],detail:'Portugal · Creative midfield legend'},
+  {name:'Claude Makelele',aliases:['makelele','claude'],clues:['I am French.','I played as a defensive midfielder.','My name became associated with a role in midfield.','I played for Real Madrid and Chelsea.'],detail:'France · Influential defensive midfielder'},
+  {name:'Juninho Pernambucano',aliases:['juninho','juninho pernambucano'],clues:['I am Brazilian.','I played in midfield.','I became famous for free-kick technique.','I was a key player for Lyon in France.'],detail:'Brazil · Set-piece specialist'},
+  {name:'Wesley Sneijder',aliases:['sneijder','wesley'],clues:['I am Dutch.','I played as an attacking midfielder.','I won the 2010 Champions League with Inter.','I reached the 2010 World Cup final.'],detail:'Netherlands · Inter treble winner'},
+  {name:'Diego Milito',aliases:['milito','diego milito'],clues:['I am Argentine.','I played as a striker.','I scored twice in the 2010 Champions League final.','I played for Inter Milan.'],detail:'Argentina · 2010 Champions League final hero'},
+  {name:'Yaya Toure',aliases:['toure','yaya','yaya toure'],clues:['I am from Ivory Coast.','I played as a powerful central midfielder.','I played for Barcelona and Manchester City.','I won the Champions League with Barcelona in 2009.'],detail:'Ivory Coast · Champions League winner'}
+ ]
+};
+let quizLevel='easy', quizQuestions=[], quizIndex=0, quizWrong=0, quizClueCount=2, quizScore=0, quizSolved=false, quizRound=0;
+const quizLevelNames={easy:'EASY · LEGENDS',medium:'MEDIUM · STARS',hard:'HARD · UCL PLAYERS',expert:'EXPERT · FOOTBALL NERDS'};
+function openFootballQuiz(){ document.querySelectorAll('#game-container > .modal').forEach(m=>m.classList.add('hidden')); document.getElementById('quiz-modal').classList.remove('hidden'); showQuizHome(); }
+function closeFootballQuiz(){document.getElementById('quiz-modal').classList.add('hidden');document.getElementById('menu-modal').classList.remove('hidden');}
+function showQuizHome(){['quiz-home'].forEach(id=>document.getElementById(id).classList.remove('hidden'));['quiz-play','quiz-finish'].forEach(id=>document.getElementById(id).classList.add('hidden'));}
+function startFootballQuiz(level){quizLevel=level;quizQuestions=[...footballQuizBank[level]].sort(()=>Math.random()-.5).slice(0,6);quizIndex=0;quizScore=0;quizRound=0;document.getElementById('quiz-home').classList.add('hidden');document.getElementById('quiz-finish').classList.add('hidden');document.getElementById('quiz-play').classList.remove('hidden');loadFootballQuestion();}
+function loadFootballQuestion(){const q=quizQuestions[quizIndex];if(!q){finishFootballQuiz();return;}quizWrong=0;quizClueCount=2;quizSolved=false;document.getElementById('quiz-level-label').textContent=quizLevelNames[quizLevel];document.getElementById('quiz-progress').textContent=`${quizIndex+1} / ${quizQuestions.length}`;document.getElementById('quiz-feedback').textContent='';document.getElementById('quiz-success').classList.add('hidden');document.getElementById('quiz-answer').value='';document.getElementById('quiz-answer').disabled=false;document.getElementById('quiz-answer').focus();renderFootballClues();}
+function renderFootballClues(){const q=quizQuestions[quizIndex];document.getElementById('quiz-clues').innerHTML=q.clues.slice(0,quizClueCount).map((c,i)=>`<div class="quiz-clue"><b>Clue ${i+1}:</b> ${c}</div>`).join('');document.getElementById('quiz-attempts').textContent=`Incorrect attempts: ${quizWrong} · Clues revealed: ${quizClueCount}/${q.clues.length}`;document.getElementById('quiz-score').textContent=`Score: ${quizScore}`;}
+function normalizeFootballName(v){return v.toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');}
+function submitFootballGuess(){if(quizSolved)return;const input=document.getElementById('quiz-answer');const guess=normalizeFootballName(input.value.trim());if(!guess){document.getElementById('quiz-feedback').textContent='Type a player name first.';return;}const q=quizQuestions[quizIndex];const accepted=[q.name,...q.aliases].map(normalizeFootballName);if(accepted.includes(guess)){quizSolved=true;const points=Math.max(100,500-(quizClueCount-2)*100-quizWrong*20);quizScore+=points;document.getElementById('quiz-feedback').textContent=`Correct! +${points} points`;document.getElementById('quiz-answer').disabled=true;document.getElementById('quiz-player-name').textContent=q.name;document.getElementById('quiz-player-detail').textContent=q.detail;document.getElementById('quiz-success').classList.remove('hidden');renderFootballClues();playQuizVictory();loadQuizPlayerPhoto(q.name);}else{quizWrong++;if(quizWrong%2===0&&quizClueCount<q.clues.length)quizClueCount++;document.getElementById('quiz-feedback').textContent=quizClueCount>2?'Not quite. A new clue has been revealed.':'Not quite. Try again!';renderFootballClues();}}
+function nextFootballQuestion(){quizIndex++;loadFootballQuestion();}
+function finishFootballQuiz(){document.getElementById('quiz-play').classList.add('hidden');document.getElementById('quiz-finish').classList.remove('hidden');document.getElementById('quiz-final-score').textContent=`You scored ${quizScore} points across ${quizQuestions.length} players!`;}
+function quitFootballQuiz(){document.getElementById('quiz-play').classList.add('hidden');showQuizHome();}
+async function loadQuizPlayerPhoto(name){const img=document.getElementById('quiz-player-photo');img.src='';img.alt=`${name} photo`;try{const r=await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name.replaceAll(' ','_'))}`);if(!r.ok)throw new Error('No image');const data=await r.json();if(data.thumbnail?.source)img.src=data.thumbnail.source;else img.alt='Photo unavailable from Wikipedia';}catch(e){img.alt='Photo could not be loaded. Check your internet connection.';}}
+function playQuizVictory(){try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ac=new AC();const notes=[523.25,659.25,783.99,1046.5,783.99,1046.5];notes.forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(.0001,ac.currentTime+i*.13);g.gain.exponentialRampToValueAtTime(.12,ac.currentTime+i*.13+.025);g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+i*.13+.22);o.connect(g);g.connect(ac.destination);o.start(ac.currentTime+i*.13);o.stop(ac.currentTime+i*.13+.24);});setTimeout(()=>ac.close(),1600);}catch(e){}}
+document.getElementById('quiz-answer')?.addEventListener('keydown',e=>{if(e.key==='Enter')submitFootballGuess();});
+
 </script>
 </body>
 </html>
