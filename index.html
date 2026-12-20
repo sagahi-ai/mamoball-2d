@@ -1501,12 +1501,24 @@ footballQuizBank.expert.push(...extra_expert);
 Object.keys(footballQuizBank).forEach(level => { footballQuizBank[level] = [...new Map(footballQuizBank[level].map(p => [normalizeFootballName(p.name), p])).values()].slice(0, 50); });
 
 let quizLevel='easy', quizQuestions=[], quizIndex=0, quizWrong=0, quizClueCount=2, quizScore=0, quizSolved=false, quizRound=0;
+// Each difficulty has its own shuffled deck. A player cannot repeat until all 50 have appeared.
+const quizDecks={easy:[],medium:[],hard:[],expert:[]};
+function drawSixQuizPlayers(level){
+  const pool=footballQuizBank[level];
+  const deck=quizDecks[level];
+  if(deck.length<6){
+    const alreadyUsed=new Set(deck.map(p=>normalizeFootballName(p.name)));
+    const remaining=pool.filter(p=>!alreadyUsed.has(normalizeFootballName(p.name)));
+    deck.push(...shuffleQuizPlayers(remaining));
+  }
+  return deck.splice(0,6);
+}
 const quizLevelNames={easy:'EASY · LEGENDS',medium:'MEDIUM · STARS',hard:'HARD · UCL PLAYERS',expert:'EXPERT · FOOTBALL NERDS'};
 function openFootballQuiz(){ document.querySelectorAll('#game-container > .modal').forEach(m=>m.classList.add('hidden')); document.getElementById('quiz-modal').classList.remove('hidden'); showQuizHome(); }
 function closeFootballQuiz(){document.getElementById('quiz-modal').classList.add('hidden');document.getElementById('menu-modal').classList.remove('hidden');}
 function showQuizHome(){['quiz-home'].forEach(id=>document.getElementById(id).classList.remove('hidden'));['quiz-play','quiz-finish'].forEach(id=>document.getElementById(id).classList.add('hidden'));}
 function shuffleQuizPlayers(players){const a=[...players];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
-function startFootballQuiz(level){quizLevel=level;quizQuestions=shuffleQuizPlayers(footballQuizBank[level]).slice(0,6);quizIndex=0;quizScore=0;quizRound=0;document.getElementById('quiz-home').classList.add('hidden');document.getElementById('quiz-finish').classList.add('hidden');document.getElementById('quiz-play').classList.remove('hidden');loadFootballQuestion();}
+function startFootballQuiz(level){quizLevel=level;quizQuestions=drawSixQuizPlayers(level);quizIndex=0;quizScore=0;quizRound=0;document.getElementById('quiz-home').classList.add('hidden');document.getElementById('quiz-finish').classList.add('hidden');document.getElementById('quiz-play').classList.remove('hidden');loadFootballQuestion();}
 function loadFootballQuestion(){const q=quizQuestions[quizIndex];if(!q){finishFootballQuiz();return;}quizWrong=0;quizClueCount=2;quizSolved=false;document.getElementById('quiz-level-label').textContent=quizLevelNames[quizLevel];document.getElementById('quiz-progress').textContent=`${quizIndex+1} / ${quizQuestions.length}`;document.getElementById('quiz-feedback').textContent='';document.getElementById('quiz-success').classList.add('hidden');document.getElementById('quiz-answer').value='';document.getElementById('quiz-answer').disabled=false;document.getElementById('quiz-answer').focus();renderFootballClues();}
 function renderFootballClues(){const q=quizQuestions[quizIndex];document.getElementById('quiz-clues').innerHTML=q.clues.slice(0,quizClueCount).map((c,i)=>`<div class="quiz-clue"><b>Clue ${i+1}:</b> ${c}</div>`).join('');document.getElementById('quiz-attempts').textContent=`Incorrect attempts: ${quizWrong} · Clues revealed: ${quizClueCount}/${q.clues.length}`;document.getElementById('quiz-score').textContent=`Score: ${quizScore}`;}
 function normalizeFootballName(v){return v.toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');}
